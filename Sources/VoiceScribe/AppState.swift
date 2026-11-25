@@ -25,6 +25,18 @@ final class AppState: ObservableObject {
     @Published var callStartTime: Date?
     @Published var calls: [CallRecord] = []
     @Published var callStatus: [URL: String] = [:]
+    /// Bumped when a call's transcript or speakers change, so open views re-read them
+    @Published var callsRevision = 0
+    @Published var knownVoices: [KnownVoice] = []
+    /// Shown while existing calls are being encrypted
+    @Published var storageStatus: String?
+    /// Delete calls older than this many days (0 = keep forever)
+    @Published var callRetentionDays: Int {
+        didSet {
+            UserDefaults.standard.set(callRetentionDays, forKey: "callRetentionDays")
+            purgeOldCalls()
+        }
+    }
 
     // MARK: - Model State
     @Published var modelState: ModelState = .checking
@@ -126,7 +138,8 @@ final class AppState: ObservableObject {
     let tonePlayer = TonePlayer()
     private let micFileRecorder = MicFileRecorder()
     private let systemAudioRecorder = SystemAudioRecorder()
-    private lazy var callTranscriber = CallTranscriber(engine: transcriptionEngine)
+    let voiceLibrary = VoiceLibrary(url: baseDir.appendingPathComponent("voices.vse"))
+    private lazy var callTranscriber = CallTranscriber(engine: transcriptionEngine, voices: voiceLibrary)
     private var currentCall: CallRecord?
 
     // MARK: - Storage paths
@@ -135,7 +148,8 @@ final class AppState: ObservableObject {
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }()
-    static let historyFile = baseDir.appendingPathComponent("history.json")
+    static let historyFile = baseDir.appendingPathComponent("history.vse")
+    static let legacyHistoryFile = baseDir.appendingPathComponent("history.json")
     static let callsDir: URL = {
         let url = baseDir.appendingPathComponent("calls")
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -152,7 +166,9 @@ final class AppState: ObservableObject {
             "soundCues": false,
             "showPill": true,
             "learnFromEdits": true,
+            "callRetentionDays": 0,
         ])
+        callRetentionDays = defaults.integer(forKey: "callRetentionDays")
         selectedModel = SpeechModel(rawValue: defaults.string(forKey: "speechModel") ?? "") ?? .bark3Clean
         minimumHoldDuration = defaults.double(forKey: "minimumHoldDuration")
         polishEnabled = defaults.bool(forKey: "polishEnabled")
@@ -172,12 +188,16 @@ final class AppState: ObservableObject {
         }
         shortcuts = loaded
 
+        StorageMigration.migrateHistory(baseDir: Self.baseDir, historyFile: Self.historyFile,
+                                        legacyHistoryFile: Self.legacyHistoryFile)
         loadHistory()
+        knownVoices = voiceLibrary.all
         audioRecorder.onLevel = { [weak self] level in
             MainActor.assumeIsolated { self?.pill.setLevel(level) }
         }
         corrections = correctionsManager.corrections
         reloadCalls()
+        migrateCalls()
         setupHotkeys()
         setupCallDetection()
         editWatcher.onEdits = { [weak self] edits in
@@ -352,6 +372,7 @@ final class AppState: ObservableObject {
                 }
                 callStatus[call.id] = nil
                 reloadCalls()
+                callsRevision += 1
             } catch {
                 callStatus[call.id] = "Failed: \(error.localizedDescription)"
             }
@@ -366,6 +387,74 @@ final class AppState: ObservableObject {
             .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
             .map(CallRecord.init(folder:))
             .sorted { $0.name > $1.name }
+    }
+
+    // MARK: - Encryption & retention
+
+    private func migrateCalls() {
+        let dir = Self.callsDir
+        guard StorageMigration.needsCallMigration(callsDir: dir) else {
+            purgeOldCalls()
+            return
+        }
+        storageStatus = "Encrypting existing calls…"
+        Task.detached(priority: .utility) {
+            StorageMigration.migrateCalls(callsDir: dir)
+            await MainActor.run {
+                self.storageStatus = nil
+                self.reloadCalls()
+                self.callsRevision += 1
+                self.purgeOldCalls()
+            }
+        }
+    }
+
+    /// Deletes calls older than the retention period (never the one being recorded or transcribed)
+    func purgeOldCalls() {
+        guard callRetentionDays > 0 else { return }
+        let cutoff = Date().addingTimeInterval(-Double(callRetentionDays) * 86_400)
+        for call in calls where call.id != currentCall?.id && callStatus[call.id] == nil {
+            guard let date = call.date, date < cutoff else { continue }
+            try? FileManager.default.removeItem(at: call.folder)
+        }
+        reloadCalls()
+    }
+
+    // MARK: - Speaker names
+
+    /// Names (or un-names, with nil) a speaker in a call, rewrites its transcript, and teaches the voice library
+    func nameSpeaker(in call: CallRecord, label: String, to newName: String?) {
+        var speakers = call.readSpeakers()
+        guard let i = speakers.firstIndex(where: { $0.label == label }) else { return }
+        let trimmed = newName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = (trimmed?.isEmpty ?? true) ? nil : trimmed
+        let oldDisplay = speakers[i].displayName
+
+        voiceLibrary.remove(speakers[i].embedding)
+        if let name { voiceLibrary.add(speakers[i].embedding, to: name) }
+        speakers[i].name = name
+        speakers[i].autoMatched = false
+
+        do {
+            try call.writeSpeakers(speakers)
+            if let text = call.readTranscript() {
+                try call.writeTranscript(CallTranscriber.renameSpeaker(in: text, from: oldDisplay, to: speakers[i].displayName))
+            }
+        } catch {
+            lastError = error.localizedDescription
+        }
+        knownVoices = voiceLibrary.all
+        callsRevision += 1
+    }
+
+    func renameVoice(_ voice: KnownVoice, to name: String) {
+        voiceLibrary.rename(voice.id, to: name)
+        knownVoices = voiceLibrary.all
+    }
+
+    func deleteVoice(_ voice: KnownVoice) {
+        voiceLibrary.delete(voice.id)
+        knownVoices = voiceLibrary.all
     }
 
     // MARK: - Call detection
@@ -438,7 +527,7 @@ final class AppState: ObservableObject {
     // MARK: - History Persistence
 
     private func loadHistory() {
-        guard let data = try? Data(contentsOf: Self.historyFile) else { return }
+        guard let data = try? Vault.read(Self.historyFile) else { return }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         history = (try? decoder.decode([TranscriptionItem].self, from: data)) ?? []
@@ -449,7 +538,9 @@ final class AppState: ObservableObject {
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = .prettyPrinted
         if let data = try? encoder.encode(history) {
-            try? data.write(to: Self.historyFile)
+            do { try Vault.write(data, to: Self.historyFile) } catch {
+                print("[VoiceScribe] Saving history failed: \(error)")
+            }
         }
     }
 

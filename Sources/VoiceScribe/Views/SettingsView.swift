@@ -45,10 +45,21 @@ struct SettingsFormContent: View {
             // MARK: - Calls Section
             Section("Calls") {
                 Toggle("Keep call audio after transcribing", isOn: $appState.keepCallAudio)
+                Picker("Delete calls after", selection: $appState.callRetentionDays) {
+                    Text("Never").tag(0)
+                    Text("30 days").tag(30)
+                    Text("90 days").tag(90)
+                    Text("1 year").tag(365)
+                }
+                Text("Call audio, transcripts, voiceprints and dictation history are encrypted on this Mac. The key is in your Keychain, so other apps can't read them without asking. Use Export in Calls for a plain copy.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
                 Text("Records your mic and the Mac's audio output as separate tracks. Use headphones, otherwise the other side also gets picked up by your mic.")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
+
+            KnownVoicesSection(appState: appState)
 
             CallDetectionSection(appState: appState)
 
@@ -240,5 +251,52 @@ struct CallDetectionSection: View {
             if let app = WatchedApp.matching(bundleID: id) { return "\(app.name)  (\(id))" }
             return id
         }
+    }
+}
+
+/// People whose voices have been named in calls
+struct KnownVoicesSection: View {
+    @ObservedObject var appState: AppState
+
+    var body: some View {
+        Section("Known voices") {
+            if appState.knownVoices.isEmpty {
+                Text("None yet. In Calls, click a speaker and give them a name; they'll be recognised on later calls.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            ForEach(appState.knownVoices) { voice in
+                KnownVoiceRow(appState: appState, voice: voice)
+            }
+            if !appState.knownVoices.isEmpty {
+                Text("Rename a voice to an existing name to merge them.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+        }
+    }
+}
+
+private struct KnownVoiceRow: View {
+    @ObservedObject var appState: AppState
+    let voice: KnownVoice
+    @State private var name = ""
+
+    var body: some View {
+        HStack {
+            TextField("Name", text: $name)
+                .textFieldStyle(.plain)
+                .onSubmit { appState.renameVoice(voice, to: name) }
+            Text("\(voice.prints.count) sample\(voice.prints.count == 1 ? "" : "s")")
+                .font(.caption)
+                .foregroundColor(.secondary)
+            Button(role: .destructive) { appState.deleteVoice(voice) } label: {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.borderless)
+            .help("Forget this voice")
+        }
+        .onAppear { name = voice.name }
+        .onChange(of: voice.name) { _, new in name = new }
     }
 }
