@@ -80,7 +80,12 @@ final class CallTranscriber {
         var text: String
     }
 
-    func transcribe(_ call: CallRecord, summarise: Bool, onStatus: @escaping (String) -> Void) async throws {
+    /// The user's corrections, applied to every line (snapshot taken per call)
+    private var corrections: [Correction] = []
+
+    func transcribe(_ call: CallRecord, summarise: Bool, corrections: [Correction],
+                    onStatus: @escaping (String) -> Void) async throws {
+        self.corrections = corrections
         let sr = Double(TranscriptionEngine.sampleRate)
         var lines: [Line] = []
 
@@ -186,7 +191,8 @@ final class CallTranscriber {
         let from = max(0, Int(start * sr))
         let to = min(samples.count, Int(end * sr))
         guard to - from > Int(0.3 * sr) else { return nil }
-        let text = try await engine.transcribe(samples: Array(samples[from..<to]))
+        let text = CorrectionsManager.apply(try await engine.transcribe(samples: Array(samples[from..<to])),
+                                            corrections: corrections)
         guard !text.isEmpty else { return nil }
         return Line(speaker: speaker, start: start, end: end, text: text)
     }

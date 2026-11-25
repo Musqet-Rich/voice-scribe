@@ -363,7 +363,8 @@ final class AppState: ObservableObject {
         let keepAudio = keepCallAudio
         Task {
             do {
-                try await callTranscriber.transcribe(call, summarise: summarise) { status in
+                try await callTranscriber.transcribe(call, summarise: summarise,
+                                                     corrections: correctionsManager.corrections) { status in
                     Task { @MainActor in self.callStatus[call.id] = status }
                 }
                 if !keepAudio {
