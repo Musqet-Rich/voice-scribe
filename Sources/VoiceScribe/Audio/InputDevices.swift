@@ -27,7 +27,9 @@ enum InputDevices {
                   let uid = stringProperty(id, kAudioDevicePropertyDeviceUID),
                   let name = stringProperty(id, kAudioObjectPropertyName),
                   !uid.hasPrefix("CADefaultDeviceAggregate"),
-                  !name.contains("VoiceScribe") else { return nil }
+                  !name.contains("VoiceScribe"),
+                  // Teams' virtual device carries screen-share audio, not a voice: it records silence
+                  !name.hasPrefix("Microsoft Teams Audio") else { return nil }
             return InputDevice(id: id, uid: uid, name: name)
         }
     }
