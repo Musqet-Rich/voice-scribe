@@ -352,7 +352,6 @@ final class AppState: ObservableObject {
                 }
                 callStatus[call.id] = nil
                 reloadCalls()
-                NSWorkspace.shared.open(call.transcriptURL)
             } catch {
                 callStatus[call.id] = "Failed: \(error.localizedDescription)"
             }
