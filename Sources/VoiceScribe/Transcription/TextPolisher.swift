@@ -88,16 +88,7 @@ enum TextPolisher {
             .replacingOccurrences(of: "<dictation>", with: "")
             .replacingOccurrences(of: "</dictation>", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return isPlausiblePolish(of: text, cleaned) ? cleaned : text
-    }
-
-    /// Guards against the model wandering off (answering, obeying, or rambling) by rejecting output
-    /// whose length changes wildly. Short dictation may shrink a lot legitimately ("four oh four" → "404").
-    static func isPlausiblePolish(of text: String, _ cleaned: String) -> Bool {
-        guard !cleaned.isEmpty else { return false }
-        let ratio = Double(cleaned.count) / Double(max(text.count, 1))
-        if text.count > 40 && ratio < 0.5 { return false }
-        return Double(cleaned.count) <= Double(text.count) * 1.5 + 20
+        return PolishGuard.isPlausible(original: text, polished: cleaned) ? cleaned : text
     }
 
     // MARK: - Learning corrections
