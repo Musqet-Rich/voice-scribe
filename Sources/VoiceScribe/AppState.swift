@@ -565,6 +565,9 @@ final class AppState: ObservableObject {
                 $0.original.caseInsensitiveCompare(edit.heard) == .orderedSame
             }
             if existing?.corrected == edit.fixed { continue }
+            // Capitalising an ordinary word ("this" → "This") is about sentence position, not a
+            // mishearing; learning it would capitalise the word everywhere. Names still get learnt.
+            if Self.isCapitalisationOfCommonWord(edit.heard, edit.fixed) { continue }
             Task {
                 let verdict = await TextPolisher.judgeEdit(
                     heard: edit.heard, fixed: edit.fixed, context: edit.context,
@@ -594,6 +597,18 @@ final class AppState: ObservableObject {
             }
         }
     }
+
+    static func isCapitalisationOfCommonWord(_ a: String, _ b: String) -> Bool {
+        guard a != b, a.caseInsensitiveCompare(b) == .orderedSame else { return false }
+        return commonWords.contains(a.lowercased())
+    }
+
+    /// Lowercase entries in the system word list. Not NSSpellChecker: that also accepts words the
+    /// user has taught it, which includes exactly the names we want to learn.
+    private static let commonWords: Set<String> = {
+        guard let text = try? String(contentsOfFile: "/usr/share/dict/words", encoding: .utf8) else { return [] }
+        return Set(text.split(separator: "\n").lazy.filter { $0.first?.isLowercase == true }.map(String.init))
+    }()
 
     /// Fallback when no AI is available: case-only change, or the words are spelt similarly
     nonisolated static func looksLikeMishearing(_ a: String, _ b: String) -> Bool {
