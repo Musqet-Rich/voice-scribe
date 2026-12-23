@@ -53,6 +53,9 @@ enum TextPolisher {
 
     // MARK: - Dictation polish
 
+    /// Give up and paste the unpolished text after this long, rather than blocking dictation
+    private static let polishTimeout: TimeInterval = 20
+
     static func polishDictation(_ text: String, vocabulary: [String]) async -> String {
         guard canPolish else { return text }
         let vocabLine = vocabulary.isEmpty ? "" :
@@ -83,7 +86,7 @@ enum TextPolisher {
         Output only the cleaned text, without the tags, preamble or quotes.\(vocabLine)
         """
         guard let result = await respond(instructions: instructions, prompt: "<dictation>\(text)</dictation>",
-                                         model: polishModel) else { return text }
+                                         model: polishModel, maxWait: polishTimeout) else { return text }
         let cleaned = result
             .replacingOccurrences(of: "<dictation>", with: "")
             .replacingOccurrences(of: "</dictation>", with: "")
@@ -126,7 +129,7 @@ enum TextPolisher {
         Transcribed text: "\(context)"
         The user changed "\(heard)" to "\(fixed)".
         """
-        guard let reply = await respond(instructions: instructions, prompt: prompt, model: judgeModel)?
+        guard let reply = await respond(instructions: instructions, prompt: prompt, model: judgeModel, maxWait: 60)?
             .uppercased() else { return .unknown }
         if reply.contains("REWRITE") { return .rewrite }
         if reply.contains("ERROR") { return .mishearing }
@@ -188,13 +191,17 @@ enum TextPolisher {
         var messages: [[String: String]] = []
         if !system.isEmpty { messages.append(["role": "system", "content": system]) }
         if !prompt.isEmpty { messages.append(["role": "user", "content": prompt]) }
+        // The polish model stays loaded between dictations with a small context. A separate (usually much
+        // bigger) summary model is only needed after a call, so it gives its memory back soon after.
+        // If one model does both, the context must match or Ollama reloads it on every switch.
+        let summaryOnly = model == summaryModel && model != judgeModel
         let body: [String: Any] = [
             "model": model,
             "messages": messages,
             "stream": false,
             "think": false,
-            "keep_alive": "30m",
-            "options": ["temperature": 0.2, "num_ctx": 32_768],
+            "keep_alive": summaryOnly ? "2m" : "30m",
+            "options": ["temperature": 0.2, "num_ctx": summaryOnly || model == summaryModel ? 32_768 : 8_192],
         ]
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
@@ -216,12 +223,13 @@ enum TextPolisher {
 
     // MARK: - Shared
 
-    private static func respond(instructions: String, prompt: String, model: String) async -> String? {
+    private static func respond(instructions: String, prompt: String, model: String,
+                                maxWait: TimeInterval = 600) async -> String? {
         switch engine {
         case .off:
             return nil
         case .ollama:
-            return await ollamaChat(model: model, system: instructions, prompt: prompt, maxWait: 600)
+            return await ollamaChat(model: model, system: instructions, prompt: prompt, maxWait: maxWait)
         case .apple:
             #if canImport(FoundationModels)
             if #available(macOS 26, *), SystemLanguageModel.default.isAvailable {

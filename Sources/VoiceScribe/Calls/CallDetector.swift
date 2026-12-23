@@ -53,6 +53,9 @@ final class CallDetector {
     var onCallEnded: ((WatchedApp) -> Void)?
 
     private var timer: Timer?
+    /// Core Audio can block, so it is queried here rather than on the main thread
+    private let queue = DispatchQueue(label: "voice-scribe.call-detector", qos: .utility)
+    private var polling = false
     private var firstSeen: [String: Date] = [:]     // app id → when it started using the mic
     private var lastSeen: [String: Date] = [:]      // app id → last poll it was using the mic
     private(set) var active: Set<String> = []       // app ids currently considered "in a call"
@@ -64,6 +67,7 @@ final class CallDetector {
     func start() {
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in self?.poll() }
+        timer?.tolerance = 0.5
     }
 
     func stop() {
@@ -72,9 +76,22 @@ final class CallDetector {
     }
 
     private func poll() {
+        guard !polling else { return }  // the previous query is still waiting on Core Audio
+        polling = true
+        queue.async { [weak self] in
+            let bundleIDs = Self.bundleIDsCapturingInput()
+            DispatchQueue.main.async {
+                self?.polling = false
+                self?.update(bundleIDs)
+            }
+        }
+    }
+
+    private func update(_ bundleIDs: [String]) {
+        guard timer != nil else { return }
         let now = Date()
         var usingMic = Set<String>()
-        for bundleID in Self.bundleIDsCapturingInput() where !bundleID.hasPrefix(ownBundleID) {
+        for bundleID in bundleIDs where !bundleID.hasPrefix(ownBundleID) {
             if let app = WatchedApp.matching(bundleID: bundleID) { usingMic.insert(app.id) }
         }
 

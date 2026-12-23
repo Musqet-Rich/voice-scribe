@@ -85,11 +85,6 @@ final class AppState: ObservableObject {
         return InputDevices.defaultInputName() ?? "System default"
     }
 
-    /// Selected UID if that device is connected, otherwise nil (use the default)
-    private var effectiveDeviceUID: String? {
-        inputDevices.contains { $0.uid == inputDeviceUID } ? inputDeviceUID : nil
-    }
-
     func refreshInputDevices() {
         inputDevices = InputDevices.all()
     }
@@ -195,6 +190,9 @@ final class AppState: ObservableObject {
         audioRecorder.onLevel = { [weak self] level in
             MainActor.assumeIsolated { self?.pill.setLevel(level) }
         }
+        micFileRecorder.onProblem = { [weak self] message in
+            MainActor.assumeIsolated { self?.lastError = message }
+        }
         corrections = correctionsManager.corrections
         reloadCalls()
         migrateCalls()
@@ -245,16 +243,32 @@ final class AppState: ObservableObject {
         guard !isRecording, !isTranscribing, modelState == .ready else { return }
         do {
             editWatcher.finish()
-            refreshInputDevices()
-            try audioRecorder.startRecording(deviceUID: effectiveDeviceUID)
-            if soundCues { tonePlayer.playStartTone() }
-            if showPill { pill.show(.listening) }
+            try audioRecorder.startRecording(deviceUID: inputDeviceUID) { [weak self] error in
+                MainActor.assumeIsolated { self?.recordingStarted(error) }
+            }
+            // Load the polish model while the user is still talking, in case it has been unloaded
+            if polishEnabled, TextPolisher.engine == .ollama {
+                TextPolisher.warmUp(model: TextPolisher.polishModel)
+            }
             isRecording = true
             recordingStartTime = Date()
             lastError = nil
         } catch {
             lastError = error.localizedDescription
         }
+    }
+
+    /// The mic is live (only now show the pill, so nobody speaks into a mic that isn't ready) or failed
+    private func recordingStarted(_ error: Error?) {
+        guard isRecording else { return }
+        if let error {
+            isRecording = false
+            lastError = error.localizedDescription
+            return
+        }
+        recordingStartTime = Date()
+        if soundCues { tonePlayer.playStartTone() }
+        if showPill { pill.show(.listening) }
     }
 
     /// Discard the current dictation (e.g. Fn was used as a shortcut modifier)
@@ -322,8 +336,7 @@ final class AppState: ObservableObject {
         let call = CallRecord(folder: folder)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            refreshInputDevices()
-            try micFileRecorder.start(writingTo: call.micURL, deviceUID: effectiveDeviceUID)
+            try micFileRecorder.start(writingTo: call.micURL, deviceUID: inputDeviceUID)
             do {
                 try systemAudioRecorder.start(writingTo: call.systemURL)
             } catch {

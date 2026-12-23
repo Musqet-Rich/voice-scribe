@@ -1,4 +1,3 @@
-import AVFoundation
 import CoreAudio
 import Foundation
 
@@ -39,27 +38,26 @@ enum InputDevices {
     }
 
     static func defaultInputName() -> String? {
+        defaultInputID().flatMap { stringProperty($0, kAudioObjectPropertyName) }
+    }
+
+    private static func defaultInputID() -> AudioDeviceID? {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDefaultInputDevice,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
-        var id = AudioDeviceID(0)
+        var id = AudioDeviceID(kAudioObjectUnknown)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id) == noErr else { return nil }
-        return stringProperty(id, kAudioObjectPropertyName)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id) == noErr,
+              id != kAudioObjectUnknown else { return nil }
+        return id
     }
 
-    /// Point an AVAudioEngine's input at a specific device. Call before reading the input format.
-    static func apply(uid: String?, to engine: AVAudioEngine) {
-        guard let uid, !uid.isEmpty, let device = device(uid: uid),
-              let unit = engine.inputNode.audioUnit else { return }
-        var id = device.id
-        let status = AudioUnitSetProperty(
-            unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
-            &id, UInt32(MemoryLayout<AudioDeviceID>.size)
-        )
-        if status != noErr { print("[VoiceScribe] Could not select input \(device.name): \(status)") }
+    /// The device to record from: the requested one if it's connected, otherwise the default input
+    static func resolve(uid: String?) -> AudioDeviceID? {
+        if let uid, !uid.isEmpty, let device = device(uid: uid) { return device.id }
+        return defaultInputID()
     }
 
     private static func inputChannelCount(_ id: AudioDeviceID) -> Int {
