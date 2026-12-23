@@ -48,6 +48,11 @@ final class CorrectionsManager {
 
     /// Apply all corrections to a text string (case-insensitive word boundary matching)
     func apply(_ text: String) -> String {
+        Self.apply(text, corrections: corrections)
+    }
+
+    /// Same as `apply(_:)` with a snapshot of the corrections (safe to use off the main thread)
+    static func apply(_ text: String, corrections: [Correction]) -> String {
         var result = text
         for correction in corrections {
             // Use word boundary regex for accurate replacement

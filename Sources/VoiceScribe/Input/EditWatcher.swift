@@ -22,6 +22,7 @@ final class EditWatcher {
     private var latestText: String?
     private var timer: Timer?
     private var deadline = Date()
+    private var pendingBegin: DispatchWorkItem?
 
     private let watchDuration: TimeInterval = 60
     private let anchorLength = 24
@@ -33,12 +34,13 @@ final class EditWatcher {
         guard !trimmed.isEmpty else { return }
 
         // Give the target app a moment to apply the paste
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-            self?.begin(trimmed)
-        }
+        let work = DispatchWorkItem { [weak self] in self?.begin(trimmed) }
+        pendingBegin = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
     }
 
     private func begin(_ text: String) {
+        Self.exposeTextInFrontmostApp()
         guard let element = Self.focusedElement(), let value = Self.value(of: element),
               let range = value.range(of: text, options: .backwards) else { return }
 
@@ -62,6 +64,8 @@ final class EditWatcher {
 
     /// Evaluate the edits made so far and stop watching
     func finish() {
+        pendingBegin?.cancel()
+        pendingBegin = nil
         stopTimer()
         defer { element = nil; latestText = nil }
         guard element != nil, let text = latestText, let region = editedRegion(in: text) else { return }
@@ -94,12 +98,16 @@ final class EditWatcher {
 
     // MARK: - Accessibility
 
+    /// Electron apps (Slack, Teams, VS Code) only expose text once asked to. Asked once per paste, not
+    /// on every poll: it makes the app build its accessibility tree, which is expensive.
+    private static func exposeTextInFrontmostApp() {
+        guard let app = NSWorkspace.shared.frontmostApplication else { return }
+        let axApp = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(axApp, 0.25)
+        AXUIElementSetAttributeValue(axApp, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    }
+
     private static func focusedElement() -> AXUIElement? {
-        // Electron apps (Slack, Teams, VS Code) only expose text once asked to
-        if let app = NSWorkspace.shared.frontmostApplication {
-            let axApp = AXUIElementCreateApplication(app.processIdentifier)
-            AXUIElementSetAttributeValue(axApp, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-        }
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, 0.25)
         var ref: CFTypeRef?
