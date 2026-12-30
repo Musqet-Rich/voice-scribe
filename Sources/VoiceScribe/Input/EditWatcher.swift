@@ -131,7 +131,7 @@ enum WordDiff {
         let b = new.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !a.isEmpty, !b.isEmpty, a.count < 2_000, b.count < 2_000 else { return [] }
 
-        // LCS on words with punctuation stripped (case-sensitive, so "odoo" → "Odoo" counts as an edit)
+        // LCS on words with punctuation stripped (case-sensitive, so "github" → "GitHub" counts as an edit)
         let na = a.map(clean), nb = b.map(clean)
         var dp = Array(repeating: Array(repeating: 0, count: nb.count + 1), count: na.count + 1)
         for i in stride(from: na.count - 1, through: 0, by: -1) {
@@ -149,7 +149,7 @@ enum WordDiff {
             guard (1...3).contains(removed.count), (1...3).contains(added.count) else { return }
             let heard = clean(removed.joined(separator: " "))
             let fixed = clean(added.joined(separator: " "))
-            // Ignore punctuation-only changes; keep case changes ("odoo" → "Odoo")
+            // Ignore punctuation-only changes; keep case changes ("github" → "GitHub")
             guard !heard.isEmpty, !fixed.isEmpty, heard != fixed else { return }
             results.append((heard, fixed))
         }
@@ -166,7 +166,7 @@ enum WordDiff {
         return results
     }
 
-    /// Strip leading/trailing punctuation but keep internal characters (e.g. "Shift4", "my.musqet.tech")
+    /// Strip leading/trailing punctuation but keep internal characters (e.g. "Web3", "docs.example.com")
     private static func clean(_ text: String) -> String {
         text.trimmingCharacters(in: .punctuationCharacters.union(.symbols).union(.whitespaces))
     }
