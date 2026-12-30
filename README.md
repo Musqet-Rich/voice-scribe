@@ -79,8 +79,8 @@ Speech models are cached by FluidAudio under `~/Library/Application Support/Flui
 ## Tips
 
 - Use headphones on calls. On speakers, your mic picks up the other side and it gets attributed to you.
-- Corrections are applied as whole-word, case-insensitive replacements. A plain term mapped to itself (`"Odoo": "Odoo"`) fixes its capitalisation.
+- Corrections are applied as whole-word, case-insensitive replacements. A plain term mapped to itself (`"GitHub": "GitHub"`) fixes its capitalisation.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). Speech models are downloaded separately and carry their own licences (Bark 3.0: CC-BY-4.0; Parakeet: CC-BY-4.0).
+MIT, see [LICENSE](LICENSE). The speech models are downloaded separately and carry their own licences (CC-BY-4.0 and MIT). Credits for the models and libraries are in [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md).

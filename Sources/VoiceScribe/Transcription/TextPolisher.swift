@@ -119,8 +119,8 @@ enum TextPolisher {
         You review edits a user made to text produced by a speech recogniser. Decide whether the edit fixes a \
         RECOGNITION ERROR or is a REWRITE.
         RECOGNITION ERROR: the recogniser wrote the wrong word for what was said. Typical: a name, company, product, \
-        technical term or acronym transcribed as a similar-sounding ordinary word or wrong spelling (e.g. 'mask it' \
-        for 'Musqet', 'Jacob' for 'Jakub'), or wrong capitalisation. The new text sounds like the old text.
+        technical term or acronym transcribed as a similar-sounding ordinary word or wrong spelling (e.g. 'cooper netties' \
+        for 'Kubernetes', 'Shivon' for 'Siobhan'), or wrong capitalisation. The new text sounds like the old text.
         REWRITE: the user changed the meaning: a different day, number, person, verb or idea, or a word that does \
         not sound alike.\(vocabLine)
         Reply with exactly one word: ERROR or REWRITE.
